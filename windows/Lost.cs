@@ -11,7 +11,7 @@ using System.Windows.Markup;
 using System.Windows.Threading;
 using System.Windows.Shell;
 using System.Threading.Tasks;
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
 class Lost : Window {
     string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                               "LostPublic");
@@ -294,6 +294,17 @@ class Lost : Window {
                 new Viewbox { Width = 38, Height = 38, Child = disc(),
                               Margin = new Thickness(0, 0, 10, 0) },
                 Dock.Left);
+        repeat = btn("", () => {
+            loop = !loop;
+            ShowLoop();
+            Preferences(true);
+        }, small ? 57 : 68);
+        repeat.Height = small ? 23 : 31;
+        repeat.FontSize = small ? 11.5 : 13;
+        repeat.Padding = new Thickness(2, 0, 2, 0);
+        repeat.Margin = new Thickness(5, 0, 0, 0);
+        add(line, repeat, Dock.Right);
+        ShowLoop();
         var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         line.Children.Add(meta);
         status = text("", 10, accent);
@@ -314,7 +325,13 @@ class Lost : Window {
                             Value = prev,
                             Margin = new Thickness(8, 0, 8, 0),
                             IsMoveToPointEnabled = true };
-        bar.Children.Add(seek);
+        var overlay = new Grid { Margin = seek.Margin };
+        seek.Margin = new Thickness(0);
+        seek.Opacity = 0;
+        System.Windows.Automation.AutomationProperties.SetName(seek, "Track position");
+        overlay.Children.Add(new Wave(seek));
+        overlay.Children.Add(seek);
+        bar.Children.Add(overlay);
         seek.ValueChanged += (s, e) => {
             if (!updating && ready) {
                 player.Position = TimeSpan.FromSeconds(seek.Value);
@@ -632,7 +649,8 @@ class Lost : Window {
             };
             m.MediaEnded += (s, e) => {
                 if (m == player && !closing && Current != null)
-                    Load((index + 1) % q.songs.Count, index + 1 < q.songs.Count, 0);
+                    Load((index + 1) % q.songs.Count, Catalog.ContinueAfter(index, q.songs.Count, loop),
+                         0);
             };
             m.MediaFailed += (s, e) => {
                 if (m == player) {
@@ -705,31 +723,168 @@ class Lost : Window {
     void Max() {
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
+    bool loop;
+    Button repeat;
+    int miniW = 38, miniH = 38;
+    double miniX = double.NaN, miniY = double.NaN;
+    void Preferences(bool save) {
+        string path = Path.Combine(dir, "player-settings.txt");
+        try {
+            if (save)
+                File.WriteAllLines(path, new[] { loop.ToString(), miniW.ToString(), miniH.ToString() });
+            else if (File.Exists(path)) {
+                var lines = File.ReadAllLines(path);
+                loop = bool.Parse(lines[0]);
+                miniW = Math.Max(30, Math.Min(176, int.Parse(lines[1])));
+                miniH = Math.Max(30, Math.Min(140, int.Parse(lines[2])));
+            }
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        } catch (FormatException) {
+        } catch (OverflowException) {
+        } catch (IndexOutOfRangeException) {
+        }
+    }
+    void ShowLoop() {
+        repeat.Background = loop ? tint("36") : Brushes.Transparent;
+        repeat.BorderBrush = loop ? tint("99") : B("30FFFFFF");
+        repeat.Foreground = loop ? accent : gray;
+        repeat.Content = loop ? "Loop ✓" : "Loop";
+        repeat.ToolTip = loop ? "Turn off playlist repeat" : "Repeat entire playlist";
+        System.Windows.Automation.AutomationProperties.SetName(
+            repeat, loop ? "Playlist loop on" : "Playlist loop off");
+    }
+    sealed class Wave : FrameworkElement {
+        readonly Slider slider;
+        public Wave(Slider source) {
+            slider = source;
+            IsHitTestVisible = false;
+            slider.ValueChanged += (s, e) => InvalidateVisual();
+        }
+        protected override void OnRender(DrawingContext dc) {
+            double length = ActualWidth - 10, cy = ActualHeight / 2;
+            if (length < 1)
+                return;
+            double fraction = slider.Maximum > 0 ? slider.Value / slider.Maximum : 0;
+            double end = 5 + length * fraction;
+            var curve = new StreamGeometry();
+            using (var g = curve.Open()) {
+                g.BeginFigure(new Point(5, cy), false, false);
+                for (int j = 1; j <= Math.Ceiling(length); j++) {
+                    double x = Math.Min(j, length);
+                    double gain = Math.Min(1, Math.Min(x, length - x) / 9);
+                    double y = cy + gain * 3.0 * Math.Sin(x * Math.PI / 10);
+                    g.LineTo(new Point(5 + x, y), true, true);
+                }
+            }
+            curve.Freeze();
+            dc.PushOpacity(.29);
+            dc.DrawGeometry(null, new Pen(slider.Foreground, 1.7), curve);
+            dc.Pop();
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, end, ActualHeight)));
+            dc.DrawGeometry(null, new Pen(slider.Foreground, 2.3), curve);
+            dc.Pop();
+            dc.DrawRoundedRectangle(slider.Foreground, new Pen(Brushes.Black, 1),
+                                    new Rect(end - 3, cy - 8, 6, 16), 3, 3);
+        }
+    }
     void Mini() {
         if (closing || bubble != null)
             return;
         var area = SystemParameters.WorkArea;
-        var w = bubble = new Window { Width = 50,
-                                      Height = 50,
-                                      WindowStyle = WindowStyle.None,
-                                      AllowsTransparency = true,
-                                      Background = Brushes.Transparent,
-                                      ResizeMode = ResizeMode.NoResize,
-                                      ShowInTaskbar = false,
-                                      Topmost = true,
-                                      Left = area.Right - 68,
-                                      Top = area.Bottom - 145,
-                                      Content = new Image { Source = Icon },
-                                      Cursor = Cursors.Hand,
-                                      ToolTip = "Restore Lost" };
-        w.MouseLeftButtonDown += (s, e) => {
-            var x = w.Left;
-            var y = w.Top;
-            w.DragMove();
-            if (Math.Abs(x - w.Left) + Math.Abs(y - w.Top) < 4)
-                w.Close();
+        var face = new Border {
+            Background = grad(B("282D34"), B("050608")), BorderThickness = new Thickness(1),
+            BorderBrush = accent, CornerRadius = new CornerRadius(Math.Min(miniW, miniH) / 2.0),
+            Child = new Image { Source = Icon, Stretch = Stretch.Uniform, Margin = new Thickness(2) }
         };
-        w.MouseRightButtonUp += (s, e) => Close();
+        var w = bubble =
+            new Window { Width = miniW,
+                         Height = miniH,
+                         WindowStyle = WindowStyle.None,
+                         AllowsTransparency = true,
+                         Background = Brushes.Transparent,
+                         ResizeMode = ResizeMode.NoResize,
+                         ShowInTaskbar = false,
+                         Topmost = true,
+                         Left = double.IsNaN(miniX) ? area.Right - miniW - 16 : miniX,
+                         Top = double.IsNaN(miniY) ? area.Bottom - miniH - 70 : miniY,
+                         Content = face,
+                         ToolTip = "Click to open · Drag the rim to resize · Right-click to reset" };
+        int dx = 0, dy = 0;
+        bool held = false, moved = false;
+        double origX = 0, origY = 0, width = 0, height = 0;
+        Point press = new Point();
+        Func<MouseEventArgs, Point> absolute = e => {
+            var pt = w.PointToScreen(e.GetPosition(w));
+            return PresentationSource.FromVisual(w).CompositionTarget.TransformFromDevice.Transform(pt);
+        };
+        Action<Point> hit = p => {
+            dx = p.X < 6 ? -1 : p.X > w.Width - 6 ? 1 : 0;
+            dy = p.Y < 6 ? -1 : p.Y > w.Height - 6 ? 1 : 0;
+            w.Cursor = dx == 0    ? (dy == 0 ? Cursors.Hand : Cursors.SizeNS)
+                       : dy == 0  ? Cursors.SizeWE
+                       : dx == dy ? Cursors.SizeNWSE
+                                  : Cursors.SizeNESW;
+        };
+        w.MouseLeftButtonDown += (s, e) => {
+            hit(e.GetPosition(w));
+            press = absolute(e);
+            origX = w.Left;
+            origY = w.Top;
+            width = w.Width;
+            height = w.Height;
+            moved = false;
+            held = w.CaptureMouse();
+        };
+        w.MouseMove += (s, e) => {
+            if (!held) {
+                hit(e.GetPosition(w));
+                return;
+            }
+            Vector delta = absolute(e) - press;
+            if (!moved && delta.Length < 3)
+                return;
+            moved = true;
+            if (dx == 0 && dy == 0) {
+                w.Left = Math.Max(SystemParameters.VirtualScreenLeft,
+                                  Math.Min(SystemParameters.VirtualScreenLeft +
+                                               SystemParameters.VirtualScreenWidth - width,
+                                           origX + delta.X));
+                w.Top = Math.Max(SystemParameters.VirtualScreenTop,
+                                 Math.Min(SystemParameters.VirtualScreenTop +
+                                              SystemParameters.VirtualScreenHeight - height,
+                                          origY + delta.Y));
+            } else {
+                w.Width = Math.Round(Math.Max(30, Math.Min(176, width + dx * delta.X)));
+                w.Height = Math.Round(Math.Max(30, Math.Min(140, height + dy * delta.Y)));
+                if (dx < 0)
+                    w.Left = origX + width - w.Width;
+                if (dy < 0)
+                    w.Top = origY + height - w.Height;
+                face.CornerRadius = new CornerRadius(Math.Min(w.Width, w.Height) / 2);
+            }
+        };
+        w.LostMouseCapture += (s, e) => held = false;
+        w.MouseLeftButtonUp += (s, e) => {
+            if (!held)
+                return;
+            held = false;
+            w.ReleaseMouseCapture();
+            if (!moved) {
+                w.Close();
+                return;
+            }
+            miniW = (int)w.Width;
+            miniH = (int)w.Height;
+            miniX = w.Left;
+            miniY = w.Top;
+            Preferences(true);
+        };
+        w.MouseRightButtonUp += (s, e) => {
+            w.Width = w.Height = miniW = miniH = 38;
+            face.CornerRadius = new CornerRadius(19);
+            Preferences(true);
+        };
         w.Closed += (s, e) => {
             bubble = null;
             if (!closing) {
@@ -744,6 +899,7 @@ class Lost : Window {
     }
     public Lost() {
         Directory.CreateDirectory(dir);
+        Preferences(false);
         q = new Catalog(dir);
         FontFamily = new FontFamily("Segoe UI Variable Text, Calibri, Segoe UI");
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);

@@ -11,6 +11,9 @@ class Song {
 }
 class Catalog {
     public List<Song> songs = new List<Song>(), hidden = new List<Song>();
+    public static bool ContinueAfter(int current, int count, bool loop) {
+        return current >= 0 && current < count && (current + 1 < count || loop);
+    }
     string path;
     public Catalog(string dir) {
         path = Path.Combine(dir, "glass.bin");
