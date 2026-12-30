@@ -84,6 +84,63 @@ public class Lost extends Activity {
             c.drawRect(0, 0, w, y, p);
         }
     }
+    TextView repeat;
+    void showLoop() {
+        boolean enabled = m != null && m.looping();
+        repeat.setText(enabled ? "Loop ✓" : "Loop");
+        repeat.setTextColor(enabled ? accent : gray);
+        repeat.setBackground(
+            glass(19, tint(enabled ? 48 : 14), tint(enabled ? 22 : 6), tint(enabled ? 128 : 42)));
+        repeat.setContentDescription(enabled ? "Playlist loop on" : "Playlist loop off");
+        repeat.setSelected(enabled);
+    }
+
+    class WaveSeek extends SeekBar {
+        final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Path wave = new Path();
+        final RectF handle = new RectF();
+        WaveSeek() {
+            super(Lost.this);
+            setContentDescription("Track position");
+            setPadding(dp(12), 0, dp(12), 0);
+            setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            setMinimumHeight(dp(36));
+            setBackground(null);
+        }
+        @Override
+        protected synchronized void onDraw(Canvas c) {
+            float d = getResources().getDisplayMetrics().density;
+            float x = getPaddingLeft(), y = getHeight() * .5f,
+                  length = getWidth() - x - getPaddingRight();
+            if (length < 1)
+                return;
+            float end = x + length * (getMax() > 0 ? (float) getProgress() / getMax() : 0);
+            wave.rewind();
+            wave.moveTo(x, y);
+            for (float i = 0; i < length; i += Math.max(1f, d * .75f)) {
+                float envelope = Math.min(1, Math.min(i, length - i) / (9 * d));
+                wave.lineTo(x + i, y + envelope * 3.4f * d * (float) Math.sin(Math.PI * i / (11 * d)));
+            }
+            wave.lineTo(x + length, y);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+            pen.setStrokeJoin(Paint.Join.ROUND);
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(1.8f * d);
+            pen.setColor(tint(76));
+            c.drawPath(wave, pen);
+            c.save();
+            c.clipRect(0, 0, end, getHeight());
+            pen.setColor(accent);
+            pen.setStrokeWidth(2.6f * d);
+            c.drawPath(wave, pen);
+            c.restore();
+            float radius = (isPressed() ? 4 : 3) * d;
+            handle.set(end - radius, y - 9 * d, end + radius, y + 9 * d);
+            pen.setStyle(Paint.Style.FILL);
+            pen.setColor(accent);
+            c.drawRoundRect(handle, radius, radius, pen);
+        }
+    }
     class Disc extends View {
         Disc() {
             super(Lost.this);
@@ -169,10 +226,18 @@ public class Lost extends Activity {
         title = txt("Lost", 19, white);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         meta.addView(title);
+        repeat = button("Loop", 13, "Loop playlist", v -> {
+            if (m != null) {
+                m.flipLoop();
+                showLoop();
+            }
+        });
+        line.addView(repeat, size(68, 40));
+        showLoop();
         LinearLayout bar = box(false);
         player.addView(bar, size(-1, 38));
         bar.addView(left = txt("0:00", 12, gray));
-        seek = new SeekBar(this);
+        seek = new WaveSeek();
         bar.addView(seek, grow());
         bar.addView(right = txt("0:00", 12, gray));
         seek.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
@@ -399,6 +464,8 @@ public class Lost extends Activity {
             finishAndRemoveTask();
             return;
         }
+        if (repeat.isSelected() != m.looping())
+            showLoop();
         if (version != m.q.revision || active != m.index)
             render();
         add.setText(m.busy ? "Adding…" : "+  Add songs");

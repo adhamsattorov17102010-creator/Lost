@@ -13,6 +13,9 @@ class Queue {
     }
     final File dir, file;
     ArrayList<Song> songs = new ArrayList<>(), hidden = new ArrayList<>();
+    static boolean continueAfter(int current, int count, boolean loop) {
+        return current >= 0 && current < count && (current + 1 < count || loop);
+    }
     int revision;
     Queue(File d) throws IOException {
         dir = d;

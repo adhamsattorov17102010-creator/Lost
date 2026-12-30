@@ -161,7 +161,7 @@ public class Music extends Service {
                 m.seekTo(at);
             m.setOnCompletionListener(p -> {
                 if (p == player) {
-                    if (index + 1 < q.songs.size())
+                    if (Queue.continueAfter(index, q.songs.size(), looping()))
                         step(1);
                     else {
                         pause();
@@ -305,55 +305,127 @@ public class Music extends Service {
             bubble = null;
         }
     }
+    boolean looping() {
+        return prefs.getBoolean("playlistLoop", false);
+    }
+    void flipLoop() {
+        prefs.edit().putBoolean("playlistLoop", !looping()).apply();
+    }
+
     void mini() {
         ensure();
         remove();
-        int size = Math.round(62 * getResources().getDisplayMetrics().density);
-        WindowManager.LayoutParams l = new WindowManager.LayoutParams(size, size,
+        final float density = getResources().getDisplayMetrics().density;
+        final int min = Math.round(32 * density), standard = Math.round(44 * density);
+        final int maxW = Math.round(180 * density), maxH = Math.round(144 * density);
+        int width = Math.round(prefs.getInt("miniWidth", 44) * density);
+        int height = Math.round(prefs.getInt("miniHeight", 44) * density);
+        WindowManager.LayoutParams l = new WindowManager.LayoutParams(width, height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         l.gravity = Gravity.TOP | Gravity.LEFT;
-        l.x = 36;
-        l.y = 320;
+        l.x = prefs.getInt("miniX", Math.round(12 * density));
+        l.y = prefs.getInt("miniY", Math.round(125 * density));
         bubble = new ImageView(this);
+        bubble.setScaleType(ImageView.ScaleType.FIT_CENTER);
         bubble.setImageResource(R.drawable.icon);
-        bubble.setContentDescription("Restore Lost");
+        bubble.setContentDescription("Open Lost. Hold and drag to resize.");
+        int pad = Math.round(3 * density);
+        bubble.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable shell =
+            new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[] {0xff242b30, 0xff050509});
+        shell.setCornerRadius(Math.min(width, height) / 2f);
+        shell.setStroke(Math.max(1, Math.round(density)), 0x9991ffe1);
+        bubble.setBackground(shell);
+        bubble.setOnClickListener(v -> startActivity(open()));
         bubble.setOnTouchListener(new View.OnTouchListener() {
             float x, y;
-            int u, v;
-            boolean moved;
-            public boolean onTouch(View b, MotionEvent e) {
+            int left, top, w, h0;
+            boolean moved, resizing, down;
+            final int slop = ViewConfiguration.get(Music.this).getScaledTouchSlop();
+            final Runnable hold = () -> {
+                if (!down || moved || bubble == null)
+                    return;
+                resizing = true;
+                shell.setStroke(Math.round(2 * density), 0xff74ffd3);
+                bubble.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                toast("Drag to resize or release to reset");
+            };
+            void layout(View view) {
+                l.x =
+                    Math.max(0, Math.min(getResources().getDisplayMetrics().widthPixels - l.width, l.x));
+                l.y = Math.max(
+                    0, Math.min(getResources().getDisplayMetrics().heightPixels - l.height, l.y));
+                shell.setCornerRadius(Math.min(l.width, l.height) / 2f);
+                if (view.isAttachedToWindow())
+                    wm.updateViewLayout(view, l);
+            }
+            public boolean onTouch(View view, MotionEvent e) {
                 switch (e.getActionMasked()) {
-                    case 0:
+                    case MotionEvent.ACTION_DOWN:
                         x = e.getRawX();
                         y = e.getRawY();
-                        u = l.x;
-                        v = l.y;
-                        moved = false;
+                        left = l.x;
+                        top = l.y;
+                        w = l.width;
+                        h0 = l.height;
+                        moved = resizing = false;
+                        down = true;
+                        view.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
                         break;
-                    case 2:
-                        int dx = (int) (e.getRawX() - x), dy = (int) (e.getRawY() - y);
-                        if (Math.abs(dx) + Math.abs(dy) > size / 7)
-                            moved = true;
-                        if (moved) {
-                            l.x = Math.max(0,
-                                Math.min(getResources().getDisplayMetrics().widthPixels - size, u + dx));
-                            l.y = Math.max(0,
-                                Math.min(
-                                    getResources().getDisplayMetrics().heightPixels - size, v + dy));
-                            wm.updateViewLayout(b, l);
+                    case MotionEvent.ACTION_MOVE:
+                        if (!down)
+                            break;
+                        int dx = Math.round(e.getRawX() - x), dy = Math.round(e.getRawY() - y);
+                        if (!moved && Math.hypot(dx, dy) < slop)
+                            break;
+                        moved = true;
+                        view.removeCallbacks(hold);
+                        if (resizing) {
+                            l.width = Math.max(min, Math.min(maxW, w + dx));
+                            l.height = Math.max(min, Math.min(maxH, h0 + dy));
+                        } else {
+                            l.x = left + dx;
+                            l.y = top + dy;
                         }
+                        layout(view);
                         break;
-                    case 1:
-                        if (!moved)
-                            startActivity(open());
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        down = false;
+                        view.removeCallbacks(hold);
+                        shell.setStroke(Math.max(1, Math.round(density)), 0x9991ffe1);
+                        if (e.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                            break;
+                        if (!moved && !resizing) {
+                            view.performClick();
+                            break;
+                        }
+                        if (!moved) {
+                            l.width = l.height = standard;
+                            layout(view);
+                        }
+                        prefs.edit()
+                            .putInt("miniWidth", Math.round(l.width / density))
+                            .putInt("miniHeight", Math.round(l.height / density))
+                            .putInt("miniX", l.x)
+                            .putInt("miniY", l.y)
+                            .apply();
                         break;
                 }
                 return true;
             }
         });
         try {
+            l.x = Math.max(0, Math.min(getResources().getDisplayMetrics().widthPixels - l.width, l.x));
+            l.y = Math.max(0, Math.min(getResources().getDisplayMetrics().heightPixels - l.height, l.y));
             wm.addView(bubble, l);
+            if (!prefs.getBoolean("miniHelp", false)) {
+                toast("Hold the circle, then drag to change its shape");
+                prefs.edit().putBoolean("miniHelp", true).apply();
+            }
         } catch (Exception e) {
             bubble = null;
             toast("Reopen Lost from the notification");
