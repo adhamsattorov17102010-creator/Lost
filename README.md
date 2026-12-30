@@ -26,6 +26,15 @@ Lost opens with an empty playlist. Choose **Add songs** to import local files, t
 
 Drag the floating circle to reposition it. Select it to return to the playlist.
 
+## Floating player and playback
+
+- **Windows** — Drag a rim or corner to change the floating player's width and height. Right-click it to reset to a 38 × 38 circle.
+- **Android** — Hold the 44 dp circle until the rim lights up, then drag horizontally or vertically to resize it. Hold and release without dragging to reset.
+- **Loop** — Select Loop beside the song title to replay the whole playlist. The check mark means repeat is on. A single song repeats on its own.
+- **Timeline** — The brighter section of the wave shows elapsed time. Click, tap or drag to seek. The waveform is decorative and does not represent audio amplitude.
+
+Lost remembers the floating player's dimensions and the repeat setting on each device.
+
 ## Storage and privacy
 
 Lost copies imported audio into local app storage. Windows uses `%LOCALAPPDATA%\LostPublic`. Android uses the app's private files directory. The playlist stays on that device. Removing a song hides it and keeps the copy available for restoration. Keep your originals backed up separately.

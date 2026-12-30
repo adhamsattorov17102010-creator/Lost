@@ -1,15 +1,10 @@
-# Lost 1.0.0
+# Lost 1.1.0
 
-First public release for Windows and Android. Lost starts empty. Use **Add songs** to build your own offline playlist.
+- The floating player starts smaller. Drag its edge on Windows or hold and drag on Android to change its shape.
+- Right-click the floating player on Windows or hold and release on Android to reset its size.
+- The wavy timeline shows elapsed and remaining time. Drag the marker to seek.
+- Enable **Loop** beside the track title to repeat the playlist in order.
 
-- Reorder, rename, remove and restore songs.
-- Select from six dark themes.
-- Use the floating circle on either platform or Ctrl+M for the compact Windows player.
+Install **Lost.apk** over the public Android 1.0 release. On Windows, close Lost and replace **Lost.exe**. Existing public playlists use the same local storage as before.
 
-## Files
-
-- **Lost.exe** for Windows 10 or 11 with .NET Framework 4.8. The executable is unsigned.
-- **Lost.apk** for Android 8 or later. Android may request permission for the floating player.
-- **SHA256SUMS.txt** for checking the downloads.
-
-The playlist and layout logic were tested automatically. Playback and UI behavior still need testing on physical devices.
+The Windows executable is unsigned. Automated checks cover playlist behavior, repeat decisions and compact window sizing. Physical device testing is pending.
