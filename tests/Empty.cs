@@ -7,6 +7,14 @@ class Empty {
         string dir =
             Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()))
                 .FullName;
+        for (int n = 0; n <= 30; n++) {
+            for (int current = -1; current <= n; current++) {
+                bool valid = current >= 0 && current < n;
+                if (Catalog.ContinueAfter(current, n, true) != valid ||
+                    Catalog.ContinueAfter(current, n, false) != (valid && current < n - 1))
+                    throw new Exception("Repeat and stop behavior");
+            }
+        }
         try {
             var q = new Catalog(dir);
             if (q.songs.Count != 0 || q.hidden.Count != 0)

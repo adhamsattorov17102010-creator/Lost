@@ -6,6 +6,14 @@ import java.util.Arrays;
 class Empty {
     public static void main(String[] args) throws Exception {
         File dir = Files.createTempDirectory("lost-test").toFile();
+        for (int n = 0; n <= 30; n++) {
+            for (int current = -1; current <= n; current++) {
+                boolean valid = current >= 0 && current < n;
+                if (Queue.continueAfter(current, n, true) != valid
+                    || Queue.continueAfter(current, n, false) != (valid && current < n - 1))
+                    throw new AssertionError("Repeat and stop behavior");
+            }
+        }
         try {
             Queue q = new Queue(dir);
             if (!q.songs.isEmpty() || !q.hidden.isEmpty())
