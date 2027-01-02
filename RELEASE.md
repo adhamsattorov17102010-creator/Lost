@@ -1,10 +1,19 @@
-# Lost 1.1.0
+# Lost 2.0.0
 
-- The floating player starts smaller. Drag its edge on Windows or hold and drag on Android to change its shape.
-- Right-click the floating player on Windows or hold and release on Android to reset its size.
-- The wavy timeline shows elapsed and remaining time. Drag the marker to seek.
-- Enable **Loop** beside the track title to repeat the playlist in order.
+Lost is an offline music player for Windows and Android. A fresh install starts with an empty playlist. Choose **Add songs** to get started.
 
-Install **Lost.apk** over the public Android 1.0 release. On Windows, close Lost and replace **Lost.exe**. Existing public playlists use the same local storage as before.
+## What’s new
 
-The Windows executable is unsigned. Automated checks cover playlist behavior, repeat decisions and compact window sizing. Physical device testing is pending.
+- Create playlists with **+**, switch tabs without interrupting playback, and add a track to several playlists without copying the audio again.
+- Tap the song title to return to the playing playlist. Right-click or hold a song to reorder, rename, remove or share it between playlists.
+- The played section of the timeline moves in a wave. It stops when paused or when **Reduce motion** is on.
+- Use the slimmer Windows scrollbar, compact header and dedicated **Mini** button. Adjust window and floating player transparency separately.
+- Open local files directly and prepare the next track during playback. Imported audio is kept in its original format.
+
+## Installing and updating
+
+**Windows 10 or 11** — Close Lost and open the new **Lost.exe**. The portable executable requires .NET Framework 4.8 and is unsigned.
+
+**Android 8 or newer** — Install **Lost.apk** over the previous public release. Keep the existing app installed to retain your imported files.
+
+Both versions keep the existing public playlist, track order and imports on the same device. **SHA256SUMS.txt** contains the checksums for both downloads.

@@ -1,19 +1,16 @@
 # Building Lost
 
-Run commands from the repository root unless indicated otherwise. The source includes the app icon. No audio files are required.
+Run these commands from the repository root. The project contains the icon and all app sources. No audio is needed.
 
 ## Windows
 
-Install the .NET Framework 4.8 Developer Pack on 64-bit Windows and run `windows\build.cmd`. The result is `windows\build\Lost.exe`.
+On Windows with the .NET Framework 4.8 Developer Pack, run `windows\build.cmd`. Open `windows\build\Lost.exe`.
 
-To run the storage and layout checks in Command Prompt, use the following commands.
+For the standalone tests, use Command Prompt after building.
 
 ```bat
 set CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe
-"%CSC%" /out:windows\build\storage.exe windows\Catalog.cs tests\Empty.cs
-windows\build\storage.exe
-"%CSC%" /out:windows\build\layout.exe windows\Fit.cs tests\CheckFit.cs
-windows\build\layout.exe
+for %T in (Empty PlaylistsCheck CheckFit GlassCheck KineticsCheck) do ("%CSC%" /out:windows\build\%T.exe windows\Catalog.cs windows\Playlists.cs windows\Fit.cs windows\Glass.cs windows\Kinetics.cs tests\%T.cs && windows\build\%T.exe)
 ```
 
 ## Android
@@ -23,12 +20,16 @@ On Linux, install JDK 21, zip, Android SDK Platform 34 and Android SDK Build Too
 ```sh
 bash android/build.sh
 mkdir -p android/build/test
-javac -d android/build/test android/src/Queue.java tests/Empty.java
-java -cp android/build/test app.lost.offline.Empty
+javac -d android/build/test android/src/{Queue,Playlists,Glass,Kinetics}.java tests/*.java
+for test in Empty PlaylistsCheck GlassCheck KineticsCheck; do
+  java -cp android/build/test app.lost.offline.$test || exit 1
+done
 ```
 
-The script produces `android/build/Lost.apk`. Local builds use a temporary debug key. For repeat installations, set LOST_KEYSTORE and LOST_PASSWORD_FILE to absolute paths outside the project for a single-key keystore and its matching password file. Use the same key for every update. Never commit these files.
+The script writes `android/build/Lost.apk`. By default it creates a temporary debug key for a local build. For repeat installations, set LOST_KEYSTORE and LOST_PASSWORD_FILE to absolute paths outside the project, using a single-key keystore and its matching password file. Use the original signing key for public updates. Keep both files out of source control.
 
-## Before publishing
+The optional UI tests in `tests/ui` use JUnit 4.13.2 and Robolectric 4.14.1 with Android 15 native graphics. Supply the compiled resources, manifest and generated R class from the app build. On Java 21, pass `--add-opens=java.base/java.io=ALL-UNNAMED` to the test JVM. The tests use simulated media. FirstRunTest checks the empty app and first import. UpdateTest and MotionTest create temporary data in the test process.
 
-Run both sets of tests, check a clean launch, import a local track, exercise the controls and restart the app. Verify that the APK contains no bundled music and run `apksigner verify`. Publish only the release binaries and their SHA-256 checksums.
+## Release checks
+
+Check both sets of tests, confirm that a clean installation has no songs, and verify playback and upgrades on each target platform. Inspect the release package for unintended assets. Verify the APK signature and compare it with the previous public certificate. Publish Lost.exe, Lost.apk and SHA256SUMS.txt from the same source revision.
