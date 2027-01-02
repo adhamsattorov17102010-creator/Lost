@@ -11,7 +11,7 @@ class CheckFit {
                 int card =
                     m == 2 ? 9 + 2 + 22 + 40 + 7 + 19 + 6 + 45 : 5 + 2 + 15 + 23 + 2 + 19 + 4 + 35;
                 int content = h - (m == 2 ? 22 : 14) - header - card;
-                if (inside < need || outer < (m == 2 ? 32 * 4 + 40 + 56 : 28 * 4 + 34 + 50) ||
+                if (inside < need || outer < (m == 2 ? 32 * 4 + 40 + 64 + 30 + 56 : 26 * 4 + 34 + 52 + 24 + 44) ||
                     content < 0)
                     throw new Exception("controls");
                 if (m > 0 && content < (m == 2 ? 49 : 36) + Fit.Row(m))
