@@ -17,11 +17,17 @@ class Queue {
         return current >= 0 && current < count && (current + 1 < count || loop);
     }
     int revision;
-    Queue(File d) throws IOException {
+    final String id;
+    String title;
+    boolean archived;
+    Queue(File d) throws IOException { this(d, "", "Lost"); }
+    Queue(File d, String id, String title) throws IOException {
+        this.id = id;
+        this.title = title;
         dir = d;
-        file = new File(d, "glass.bin");
+        file = new File(d, id.isEmpty() ? "glass.bin" : "list-" + id + ".bin");
         if (file.exists()) {
-            try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
                 if (!in.readUTF().equals("Lost2"))
                     throw new IOException();
                 for (ArrayList<Song> list : Arrays.asList(songs, hidden)) {
@@ -42,9 +48,12 @@ class Queue {
         throws IOException {
         ArrayList<Song> a = new ArrayList<>(songs), b = new ArrayList<>(hidden);
         int i = find(key);
-        if (action.equals("add"))
-            a.addAll(added);
-        else if (action.equals("restore")) {
+        if (action.equals("add")) {
+            Set<String> keys = new HashSet<>();
+            for (Song item : a) keys.add(item.key);
+            for (Song item : added) if (keys.add(item.key)) a.add(item);
+            b.removeIf(item -> keys.contains(item.key));
+        } else if (action.equals("restore")) {
             for (Song s : hidden)
                 if (s.key.equals(key)) {
                     a.add(s);
@@ -60,7 +69,7 @@ class Queue {
             if (action.equals("remove"))
                 b.add(a.remove(i));
         }
-        File temp = new File(dir, "glass.tmp");
+        File temp = new File(dir, file.getName() + ".tmp");
         try (FileOutputStream f = new FileOutputStream(temp);
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(f))) {
             out.writeUTF("Lost2");
