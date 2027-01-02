@@ -8,4 +8,4 @@ if not exist "%FX%\PresentationCore.dll" (
   exit /b 1
 )
 if not exist build mkdir build
-"%CSC%" /nologo /target:winexe /optimize+ /noconfig /nostdlib /lib:"%FX%" /r:mscorlib.dll,System.dll,System.Core.dll,System.Xml.dll,WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll /win32icon:lost.ico /resource:..\android\res\drawable-nodpi\icon.png,icon /out:build\Lost.exe Lost.cs Catalog.cs Fit.cs
+"%CSC%" /nologo /target:winexe /optimize+ /noconfig /nostdlib /lib:"%FX%" /r:mscorlib.dll,System.dll,System.Core.dll,System.Xml.dll,WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll /win32icon:lost.ico /resource:..\android\res\drawable-nodpi\icon.png,icon /out:build\Lost.exe Lost.cs Catalog.cs Playlists.cs Fit.cs Glass.cs Kinetics.cs Motion.cs

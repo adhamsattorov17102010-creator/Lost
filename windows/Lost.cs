@@ -11,11 +11,14 @@ using System.Windows.Markup;
 using System.Windows.Threading;
 using System.Windows.Shell;
 using System.Threading.Tasks;
-[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyVersion("2.0.0.0")]
 class Lost : Window {
     string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                               "LostPublic");
-    Catalog q;
+    Playlists tabs;
+    Catalog q,shown;
+    Wave wave;
+    int Active { get { return q==shown ? index : -1; } }
     int index, theme = 1;
     bool ready, on, busy, closing, updating;
     Song Current {
@@ -27,6 +30,18 @@ class Lost : Window {
     static Brush B(string hex) {
         return (Brush) new BrushConverter().ConvertFromString("#" + hex);
     }
+    int mainTransparency = Glass.MAIN, miniTransparency = Glass.MINI;
+    Border glow;
+    Brush PlayerGlass() {
+        var b = ink.Clone();
+        b.Opacity = Glass.opacity(mainTransparency);
+        return b;
+    }
+    void UpdateGlass() {
+        Background = PlayerGlass();
+        if (glow != null && glow.Background != null)
+            glow.Background.Opacity = Glass.opacity(mainTransparency);
+    }
     Brush accent, ink, gray = B("B1B9C4");
     Brush tint(string a) {
         return B(a + colors[theme]);
@@ -35,7 +50,7 @@ class Lost : Window {
         return new LinearGradientBrush(((SolidColorBrush)a).Color, ((SolidColorBrush)b).Color, 53);
     }
     MediaPlayer player;
-    TextBlock title, time, total, count, status;
+    TextBlock title, time, total, status;
     Button play, import;
     Slider vol = new Slider(), seek = new Slider();
     StackPanel list;
@@ -56,65 +71,14 @@ class Lost : Window {
         b.Freeze();
         return b;
     }
-    class Glide : ScrollViewer {
-        bool moving;
-        double target, x;
-        System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
-        public Glide(StackPanel panel) {
-            Content = panel;
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            CanContentScroll = false;
-            PanningMode = PanningMode.VerticalOnly;
-            PreviewMouseDown += (s, e) => Stop();
-            Unloaded += (s, e) => Stop();
-            PreviewTouchDown += (s, e) => Stop();
-        }
-        protected override void OnPreviewMouseWheel(MouseWheelEventArgs e) {
-            if (ScrollableHeight <= 0 || SystemParameters.WheelScrollLines == 0)
-                return;
-            if (!moving)
-                x = target = VerticalOffset;
-            double step = SystemParameters.WheelScrollLines < 0
-                              ? ViewportHeight
-                              : Math.Min(ViewportHeight, 26.0 * SystemParameters.WheelScrollLines);
-            target = Math.Max(0, Math.Min(ScrollableHeight, target - step * e.Delta / 120.0));
-            e.Handled = true;
-            if (!SystemParameters.ClientAreaAnimation) {
-                ScrollToVerticalOffset(target);
-                return;
-            }
-            if (!moving) {
-                moving = true;
-                watch.Restart();
-                CompositionTarget.Rendering += Frame;
-            }
-        }
-        void Frame(object s, EventArgs e) {
-            target = Math.Min(target, ScrollableHeight);
-            x += (target - x) * (1 - Math.Exp(-22 * watch.Elapsed.TotalSeconds));
-            watch.Restart();
-            if (Math.Abs(target - x) < .35) {
-                x = target;
-                Stop();
-            }
-            ScrollToVerticalOffset(x);
-        }
-        public void Stop() {
-            if (moving) {
-                CompositionTarget.Rendering -= Frame;
-                moving = false;
-                watch.Stop();
-            }
-        }
-    }
     ControlTemplate buttonStyle = (ControlTemplate)XamlReader.Parse(
-        @"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border CornerRadius='25' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}'><Grid><Border Name='wash' CornerRadius='25'/><ContentPresenter Margin='{TemplateBinding Padding}' VerticalAlignment='Center' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Grid></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='wash' Property='Background' Value='#18FFFFFF'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+        @"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border CornerRadius='25' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}'><Grid><Border Name='wash' CornerRadius='25'/><ContentPresenter Margin='{TemplateBinding Padding}' VerticalAlignment='Center' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Grid></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='wash' Property='Background' Value='#18FFFFFF'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='wash' Property='Background' Value='#4A82E5CC'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
     TextBlock text(string s, double size, Brush b) {
         return new TextBlock { Text = s, FontSize = size, Foreground = b,
                                VerticalAlignment = VerticalAlignment.Center,
                                TextTrimming = TextTrimming.CharacterEllipsis };
     }
-    Button btn(string s, Action click, int width = 0) {
+    Button btn(string s, Action click, int width = 0, double sx = .079, double sy = .079) {
         var b = new Button { Content = s,
                              Height = 40,
                              FontSize = 15,
@@ -126,6 +90,7 @@ class Lost : Window {
                              Template = buttonStyle,
                              Focusable = false,
                              Cursor = Cursors.Hand };
+        Motion.Press(b, sx, sy);
         if (width > 0)
             b.Width = width;
         if (click != null)
@@ -220,42 +185,52 @@ class Lost : Window {
         double old = scroll == null ? 0 : scroll.VerticalOffset;
         accent = B(colors[theme]);
         ink = B(bases[theme]);
-        Background = ink;
+
         bool small = compact, tiny = mode == 0;
         int inset = Fit.Inset(mode), pad = Fit.Card(mode);
         var root = new DockPanel { Margin = new Thickness(inset, small ? 6 : 9, inset, small ? 8 : 13) };
-        var glow = new Border { Child = root };
+        glow = new Border { Child = root };
         if (theme != 0)
             glow.Background = new RadialGradientBrush(
                 ((SolidColorBrush)tint("28")).Color,
                 Colors.Transparent) { Center = new Point(.95, 0), GradientOrigin = new Point(.95, 0),
                                       RadiusX = .96, RadiusY = .62 };
+        UpdateGlass();
         Content = glow;
         var head = new DockPanel { Height = small ? 32 : 43, Background = Brushes.Transparent };
         add(root, head, Dock.Top);
-        int headSize = small ? 28 : 32;
+        int headSize = small ? 26 : 32;
         add(head, new Image { Source = Icon, Width = headSize - 2, Height = headSize - 2 }, Dock.Left);
         add(head,
             Symbol("Close", "M0,1 L1,0 6,5 11,0 12,1 7,6 12,11 11,12 6,7 1,12 0,11 5,6 Z", Close,
                    headSize, 10, 10),
             Dock.Right);
-        add(head,
-            Symbol("Maximize or restore", "M0,0 H12 V12 H0 Z M1,1 V11 H11 V1 Z", Max, headSize, 10, 10),
-            Dock.Right);
-        add(head, Symbol("Floating circle", "M0,0 H10 V1 H0 Z", Mini, headSize, 11, 1), Dock.Right);
-        add(head,
-            Symbol(tiny ? "Show playlist (Ctrl+M)" : "Compact player (Ctrl+M)",
-                   tiny ? "M0,0 H14 V2 H0 Z M0,5 H14 V7 H0 Z M0,10 H14 V12 H0 Z"
-                        : "M0,0 H16 V12 H0 Z M1,1 V11 H15 V1 Z M8,5 H14 V10 H8 Z",
-                   SwitchSize, headSize, 14, 11),
-            Dock.Right);
+        add(head, Symbol("Minimize to taskbar", "M0,0 H10 V1 H0 Z",
+                         () => WindowState = WindowState.Minimized, headSize, 11, 1), Dock.Right);
+        var mini = btn("", Mini, small ? 52 : 64);
+        mini.Height = small ? 25 : 31;
+        mini.ToolTip = "Floating mini-player (Esc)";
+        mini.Background = grad(tint("32"), tint("12"));
+        mini.BorderBrush = tint("70");
+        mini.Padding = new Thickness(0);
+        var badge = new StackPanel { Orientation = Orientation.Horizontal };
+        badge.Children.Add(new System.Windows.Shapes.Ellipse {
+            Width = small ? 9 : 11, Height = small ? 9 : 11,
+            Stroke = accent, Fill = tint("40"), StrokeThickness = 1.1,
+            Margin = new Thickness(0, 0, 4, 0)
+        });
+        var miniLabel = text("Mini", small ? 11.5 : 13, accent);
+        miniLabel.FontWeight = FontWeights.SemiBold;
+        badge.Children.Add(miniLabel);
+        mini.Content = badge;
+        System.Windows.Automation.AutomationProperties.SetName(mini, "Floating mini-player");
+        add(head, mini, Dock.Right);
         var settings = btn("•••", Settings, small ? 34 : 40);
         settings.Height = small ? 26 : 31;
         settings.FontSize = 12;
         settings.Padding = new Thickness(1);
-        settings.Background = grad(B("20FFFFFF"), B("06FFFFFF"));
-        settings.BorderBrush = B("26FFFFFF");
-        settings.ToolTip = "Themes and removed songs";
+        settings.Foreground = gray;
+        settings.ToolTip = "Settings, transparency and removed songs";
         add(head, settings, Dock.Right);
         var name = text(" Lost", small ? 17 : 21, Brushes.White);
         name.FontWeight = FontWeights.SemiBold;
@@ -269,15 +244,30 @@ class Lost : Window {
         var tools = new DockPanel { Margin = new Thickness(0, small ? 3 : 6, 0, small ? 5 : 9),
                                     Visibility = tiny ? Visibility.Collapsed : Visibility.Visible };
         add(root, tools, Dock.Top);
-        import = btn(busy ? "Adding…" : "+  Add songs", Import, small ? 94 : 108);
+        import = btn(busy ? "Adding…" : "Add songs", AddSongs, small ? 80 : 94);
         import.Height = small ? 28 : 34;
         import.FontSize = small ? 12.5 : 14;
         import.Foreground = accent;
         import.Background = grad(tint("24"), tint("0A"));
         import.BorderBrush = tint("3A");
         add(tools, import, Dock.Right);
-        count = text("", small ? 12 : 13, gray);
-        tools.Children.Add(count);
+        var plus=btn("+",()=>NameTab(null,null),small ? 33 : 38);
+        plus.FontSize=small ? 20 : 22;
+        plus.Height=small ? 28 : 34;
+        plus.Foreground=accent;
+        plus.Padding=new Thickness(0);
+        plus.ToolTip="New playlist  ·  Right-click for all playlists";
+        plus.PreviewMouseRightButtonUp += (s,e)=>{ e.Handled=true; ListSwitcher(); };
+        System.Windows.Automation.AutomationProperties.SetName(plus,"New playlist");
+        add(tools,plus,Dock.Right);
+        tabRow=new StackPanel { Orientation=Orientation.Horizontal };
+        tabStrip=new ScrollViewer { Content=tabRow, VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Hidden, CanContentScroll=false };
+        tabStrip.PreviewMouseWheel+=(s,e)=>{
+            tabStrip.ScrollToHorizontalOffset(tabStrip.HorizontalOffset-e.Delta*.6);
+            e.Handled=true;
+        };
+        tools.Children.Add(tabStrip);
         var controls = new StackPanel();
         var card = new Border { Margin = new Thickness(0, small ? 5 : 9, 0, 0),
                                 CornerRadius = new CornerRadius(small ? 18 : 24),
@@ -289,8 +279,9 @@ class Lost : Window {
         add(root, card, Dock.Bottom);
         var line = new DockPanel { Height = small ? 23 : 40 };
         controls.Children.Add(line);
+        var metadata = new DockPanel();
         if (!small)
-            add(line,
+            add(metadata,
                 new Viewbox { Width = 38, Height = 38, Child = disc(),
                               Margin = new Thickness(0, 0, 10, 0) },
                 Dock.Left);
@@ -306,7 +297,16 @@ class Lost : Window {
         add(line, repeat, Dock.Right);
         ShowLoop();
         var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        line.Children.Add(meta);
+        metadata.Children.Add(meta);
+        var returnToSong = btn("", ShowCurrent, 0, .018, .026);
+        returnToSong.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        returnToSong.Padding = new Thickness(0);
+        returnToSong.Height = line.Height;
+        returnToSong.BorderThickness = new Thickness(0);
+        returnToSong.Content = metadata;
+        returnToSong.ToolTip = "Show current track";
+        System.Windows.Automation.AutomationProperties.SetName(returnToSong,"Show current track");
+        line.Children.Add(returnToSong);
         status = text("", 10, accent);
         if (!small)
             meta.Children.Add(status);
@@ -329,7 +329,8 @@ class Lost : Window {
         seek.Margin = new Thickness(0);
         seek.Opacity = 0;
         System.Windows.Automation.AutomationProperties.SetName(seek, "Track position");
-        overlay.Children.Add(new Wave(seek));
+        wave = new Wave(seek,()=>ready && on && WindowState!=WindowState.Minimized && !closing);
+        overlay.Children.Add(wave);
         overlay.Children.Add(seek);
         bar.Children.Add(overlay);
         seek.ValueChanged += (s, e) => {
@@ -346,7 +347,7 @@ class Lost : Window {
         row.Children.Add(
             Symbol("Previous", "M0,0 H2 V12 H0 Z M13,0 L3,6 13,12 Z", () => Step(-1), side, 12, 12));
         int diam = Fit.Play(mode);
-        play = btn("", Toggle, diam);
+        play = btn("", Toggle, diam, .112, .112);
         play.Height = diam;
         play.Padding = new Thickness(0);
         play.Background = grad(Brushes.White, accent);
@@ -368,30 +369,72 @@ class Lost : Window {
             if (player != null)
                 player.Volume = vol.Value / 100;
         };
+        Motion.SliderFeedback(vol);
         volume.Children.Add(vol);
         list = new StackPanel();
         scroll = new Glide(list);
         scroll.Visibility = tiny ? Visibility.Collapsed : Visibility.Visible;
-        root.Children.Add(scroll);
+        root.Children.Add(scroll.WithTrail(accent));
         Render();
         scroll.ScrollToVerticalOffset(old);
     }
+    void ShowCurrent() {
+        if (Current == null) return;
+        if (q!=shown) SwitchTab(q);
+        if (mode == 0 && Height<Fit.SmallH) SwitchSize();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+            if (q==shown && index >= 0 && index < list.Children.Count)
+                scroll.Reveal((FrameworkElement)list.Children[index],true);
+        }));
+    }
+    int highlighted = -1;
+    void MarkRow(int position, bool chosen) {
+        if (position < 0 || position >= shown.songs.Count) return;
+        var button = (Button)list.Children[position];
+        var stack = (DockPanel)button.Content;
+        var number = (TextBlock)stack.Children[0];
+        var name = (TextBlock)stack.Children[2];
+        number.Text = chosen ? "♫" : (position+1).ToString("00");
+        number.Foreground = chosen ? accent : gray;
+        name.Foreground = chosen ? accent : Brushes.White;
+        name.FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal;
+        button.Background = chosen ? grad(tint("35"), tint("13")) : grad(B("10FFFFFF"), B("05FFFFFF"));
+        button.BorderBrush = chosen ? tint("60") : B("0FFFFFFF");
+    }
     void Render() {
+        if (mode==0) { Sync(); return; }
+        // A playlist edit replaces Catalog.songs. Track selection can keep its views.
+        if (list.Tag == shown.songs) {
+            if (Active != highlighted) {
+                MarkRow(highlighted,false);
+                highlighted=Active;
+                MarkRow(Active,true);
+            }
+            Sync();
+            return;
+        }
+        list.Tag = shown.songs;
+        highlighted=Active;
         list.Children.Clear();
-        count.Text = "  Playlist   ·   " + q.songs.Count + " tracks";
-        if (Current == null) {
+        ShowTabs();
+        if (shown.songs.Count == 0) {
+            if (AvailableSongs().Count>0) {
+                var existing=btn("Add from other playlists",LibraryPicker);
+                existing.Foreground=accent;
+                list.Children.Add(existing);
+            }
             var first = btn("Choose music from your PC", Import);
             first.Foreground = accent;
             first.Background = tint("15");
             list.Children.Add(first);
-            if (q.hidden.Count > 0)
+            if (shown.hidden.Count > 0)
                 list.Children.Add(btn("Restore removed songs", RestoreSongs));
         }
-        for (int j = 0; j < q.songs.Count; j++) {
+        for (int j = 0; j < shown.songs.Count; j++) {
             int k = j;
-            Song t = q.songs[j];
-            bool chosen = j == index;
-            var b = btn("", null);
+            Song t = shown.songs[j];
+            bool chosen = j == Active;
+            var b = btn("", null, 0, .035, .061);
             b.Height = Fit.Row(mode);
             b.Margin = new Thickness(0, 0, 3, compact ? 2 : 3);
             b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -426,6 +469,7 @@ class Lost : Window {
             };
             b.PreviewMouseLeftButtonUp += (s, e) => hold.Stop();
             b.MouseLeave += (s, e) => hold.Stop();
+            b.LostMouseCapture += (s,e) => hold.Stop();
             b.Unloaded += (s, e) => hold.Stop();
             b.PreviewMouseRightButtonUp += (s, e) => {
                 e.Handled = true;
@@ -433,10 +477,8 @@ class Lost : Window {
             };
             b.Click += (s, e) => {
                 if (!handled) {
-                    if (k == index)
-                        Toggle();
-                    else
-                        Load(k, true, 0);
+                    if (k == Active) Toggle();
+                    else { q=shown; Load(k,true,0); }
                 }
             };
             list.Children.Add(b);
@@ -444,12 +486,14 @@ class Lost : Window {
         Sync();
     }
     void Sync() {
-        status.Text = Current == null ? "OFFLINE PLAYER" : on ? "NOW PLAYING" : "PAUSED";
+        wave.Refresh();
+        status.Text = Current == null ? "OFFLINE PLAYER" :
+            (on ? "NOW PLAYING" : "PAUSED") + (q==shown ? "" : "  ·  "+q.title);
         play.Content =
             Mark(on ? pauseBars : triangle, Brushes.Black, compact ? 10 : 12, compact ? 12 : 14);
         play.ToolTip = on ? "Pause" : "Play";
         title.Text = Current == null ? "Add your first song" : Current.name;
-        title.ToolTip = title.Text;
+        title.ToolTip = title.Text + "  ·  Click to show in playlist";
         total.Text = Current == null ? "0:00" : Current.time;
     }
     Window Sheet(string caption, int height, out StackPanel body) {
@@ -474,9 +518,11 @@ class Lost : Window {
         var head = new DockPanel { Margin = new Thickness(5, 0, 0, 6) };
         add(root, head, Dock.Top);
         add(head, btn("×", w.Close, 40), Dock.Right);
+        head.Background = Brushes.Transparent;
+        head.MouseLeftButtonDown += (s, e) => w.DragMove();
         head.Children.Add(text(caption, 15, accent));
         body = new StackPanel();
-        root.Children.Add(new Glide(body));
+        root.Children.Add(new Glide(body).WithTrail(accent));
         w.PreviewKeyDown += (s, e) => {
             if (e.Key == Key.Escape)
                 w.Close();
@@ -500,10 +546,185 @@ class Lost : Window {
         }
         w.ShowDialog();
     }
+    StackPanel tabRow;
+    ScrollViewer tabStrip;
+    void ShowTabs() {
+        tabRow.Children.Clear();
+        foreach (var item in tabs.all) {
+            if (item.archived) continue;
+            Catalog target=item;
+            bool selected=target==shown;
+            var b=btn("", () => { if (target==shown) ManageTab(target); else SwitchTab(target); });
+            b.Height=compact ? 28 : 34;
+            b.MaxWidth=compact ? 118 : 158;
+            b.Padding=new Thickness(compact ? 10 : 13,0,compact ? 10 : 13,0);
+            b.Margin=new Thickness(0,0,5,0);
+            b.Foreground=selected ? ink : gray;
+            b.Background=selected ? grad(accent,tint("DB")) : grad(tint("19"),tint("07"));
+            b.BorderBrush=selected ? accent : tint("28");
+            b.Content=text(item.title+"  ·  "+item.songs.Count,compact ? 12 : 13.5,b.Foreground);
+            b.FontWeight=selected ? FontWeights.SemiBold : FontWeights.Normal;
+            b.ToolTip=item.title+"  ·  "+item.songs.Count+" songs\nRight-click for options. Ctrl+Tab switches playlists.";
+            System.Windows.Automation.AutomationProperties.SetName(b,item.title+" playlist");
+            b.PreviewMouseRightButtonUp += (s,e) => { e.Handled=true; ManageTab(target); };
+            tabRow.Children.Add(b);
+            if (selected) b.Loaded += (s,e) => {
+                if (b.Parent == tabRow && shown==target)
+                    tabStrip.ScrollToHorizontalOffset(Math.Max(0,VisualTreeHelper.GetOffset(b).X-
+                        (tabStrip.ViewportWidth-b.ActualWidth)*.5));
+            };
+        }
+    }
+    void SwitchTab(Catalog target) {
+        if (shown!=target) {
+            scroll.Stop();
+            scroll.ScrollToTop();
+            shown=target;
+        }
+        if (mode==0 && Height<Fit.SmallH) SwitchSize();
+        list.Tag=null;
+        Render();
+    }
+    void ManageTab(Catalog target) {
+        if (target==tabs.original) { ListSwitcher(); return; }
+        Menu(target.title,new List<string>{"Rename playlist","Archive playlist","All playlists"},i=>{
+            if(i==0) NameTab(target,null);
+            else if(i==1) Archive(target,true);
+            else ListSwitcher();
+        });
+    }
+    void ListSwitcher() {
+        var labels=tabs.all.ConvertAll(item=>(item.archived ? "Restore  ·  " : "")+item.title);
+        labels.Add("+  New playlist");
+        Menu("Playlists",labels,i=>{
+            if (i==tabs.all.Count) { NameTab(null,null); return; }
+            var item=tabs.all[i];
+            if(item.archived) Archive(item,false); else SwitchTab(item);
+        });
+    }
+    void Archive(Catalog item,bool hide) {
+        if (hide && item==q && on) { MessageBox.Show(this,"Pause this playlist first."); return; }
+        if (hide && busy) { MessageBox.Show(this,"Wait for the import to finish."); return; }
+        try { tabs.Change(item,item.title,hide); }
+        catch { MessageBox.Show(this,"Could not save playlists."); return; }
+        if (hide && item==q) {
+            q=tabs.original;
+            Load(0,false,0);
+        }
+        SwitchTab(hide ? (shown==item ? tabs.original : shown) : item);
+    }
+    void NameTab(Catalog item,Song first) {
+        StackPanel body;
+        var w=Sheet(item==null ? "New playlist" : "Rename playlist",196,out body);
+        var input=new TextBox { Text=item==null ? "" : item.title, MaxLength=50, FontSize=15,
+            Padding=new Thickness(8),Foreground=Brushes.White, Background=ink,
+            CaretBrush=accent, BorderBrush=accent };
+        body.Children.Add(input);
+        var info=text("Enter a playlist name",12,gray);
+        info.Margin=new Thickness(6,4,0,2);
+        body.Children.Add(info);
+        Action save=()=>{
+            if(!tabs.Available(input.Text,item)) {
+                info.Text=input.Text.Trim()=="" ? "Enter a name" : "That name is already in use";
+                info.Foreground=accent;
+                return;
+            }
+            Catalog target=item;
+            try {
+                if(target==null) target=tabs.Create(input.Text);
+                else tabs.Change(target,input.Text,false);
+            } catch { info.Text="Unable to save. Check storage."; return; }
+            w.Close();
+            if(first!=null) Edit(first,"add",0,"",new List<Song>{first},target);
+            SwitchTab(target);
+        };
+        var ok=btn(item==null ? "Create" : "Save",save);
+        ok.Foreground=accent;
+        ok.Background=tint("17");
+        ok.Height=32;
+        body.Children.Add(ok);
+        input.KeyDown += (s,e) => { if(e.Key==Key.Enter) { e.Handled=true; save(); } };
+        w.Loaded += (s,e) => { input.Focus(); input.SelectAll(); };
+        w.ShowDialog();
+    }
+    void AddTo(Song song) {
+        var targets=tabs.all.FindAll(item=>!item.archived && item!=shown &&
+            !item.songs.Exists(s=>s.key==song.key));
+        var labels=targets.ConvertAll(item=>item.title);
+        labels.Add("+  New playlist");
+        Menu("Add to playlist",labels,i=>{
+            if(i==targets.Count) NameTab(null,song);
+            else Edit(song,"add",0,"",new List<Song>{song},targets[i]);
+        });
+    }
+    List<Song> AvailableSongs() {
+        var seen=new HashSet<string>();
+        var songs=new List<Song>();
+        foreach(var t in shown.songs) seen.Add(t.key);
+        foreach(var item in tabs.all) if(!item.archived)
+            foreach(var t in item.songs) if(seen.Add(t.key)) songs.Add(t);
+        return songs;
+    }
+    void AddSongs() {
+        if(busy) return;
+        if(AvailableSongs().Count==0) { Import(); return; }
+        Menu("Add to "+shown.title,new List<string>{"From this PC","From other playlists"},
+            i=>{ if(i==0) Import(); else LibraryPicker(); });
+    }
+    void LibraryPicker() {
+        Catalog target=shown;
+        var songs=AvailableSongs();
+        var chosen=new List<Song>();
+        StackPanel body;
+        var w=Sheet("Add to "+target.title,Math.Min(390,130+34*songs.Count),out body);
+        var ok=btn("Add selected",()=>{
+            if(chosen.Count==0) return;
+            w.Close();
+            Edit(chosen[0],"add",0,"",chosen,target);
+        });
+        ok.Foreground=accent;
+        ok.Height=34;
+        ok.Background=tint("20");
+        var root=(DockPanel)((Border)w.Content).Child;
+        DockPanel.SetDock(ok,Dock.Bottom);
+        root.Children.Insert(1,ok);
+        foreach(var song in songs) {
+            var entry=song;
+            var b=btn("",null);
+            b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+            b.Height=34;
+            var label=text("+    "+entry.name,13.5,Brushes.White);
+            b.Content=label;
+            b.Click+=(s,e)=>{
+                if (!chosen.Remove(entry)) chosen.Add(entry);
+                bool check=chosen.Contains(entry);
+                label.Text=(check ? "✓    " : "+    ")+entry.name;
+                label.Foreground=check ? accent : Brushes.White;
+                b.Background=check ? tint("19") : Brushes.Transparent;
+                ok.Content="Add ("+chosen.Count+")";
+            };
+            body.Children.Add(b);
+        }
+        w.ShowDialog();
+    }
     void Settings() {
-        Menu("Lost", new List<string> { "Theme   ·   " + names[theme], "Removed songs" }, i => {
-            if (i == 1)
+        Menu("Public · 2.0", new List<string> { "Theme   ·   " + names[theme], "Transparency",
+            "Removed songs", "Reduce motion   ·   " + (Motion.manual ? "On" : "System"), "Playlists",
+            mode==0 ? "Show playlist  ·  Ctrl+M" : "Compact player  ·  Ctrl+M",
+            WindowState==WindowState.Maximized ? "Restore window" : "Maximize" }, i => {
+            if (i==6) Max();
+            else if (i==5) SwitchSize();
+            else if (i==4) ListSwitcher();
+            else if (i == 1)
+                TransparencySheet();
+            else if (i == 2)
                 RestoreSongs();
+            else if (i == 3) {
+                Motion.manual = !Motion.manual;
+                if (Motion.Reduced) scroll.Stop();
+                wave.Refresh();
+                Preferences(true);
+            }
             else
                 Menu("Theme", new List<string>(names), j => {
                     theme = j;
@@ -515,8 +736,73 @@ class Lost : Window {
                 });
         });
     }
+    Slider TransparencySlider(StackPanel parent, string label, int value, Action<int> change) {
+        var row = new DockPanel { Height = 24, Margin = new Thickness(4, 7, 4, 0) };
+        var number = text(value + "%", 14, accent);
+        number.FontWeight = FontWeights.SemiBold;
+        add(row, number, Dock.Right);
+        row.Children.Add(text(label, 13.5, Brushes.White));
+        parent.Children.Add(row);
+        var slider = new Slider { Minimum = 0, Maximum = Glass.MAX, Value = value,
+            Template = rail, Foreground = accent, Height = 26,
+            Margin = new Thickness(4, 0, 4, 0),
+            IsMoveToPointEnabled = true, IsSnapToTickEnabled = true,
+            TickFrequency = 1, SmallChange = 1, LargeChange = 5 };
+        slider.ValueChanged += (s, e) => {
+            int v = (int)Math.Round(slider.Value);
+            number.Text = v + "%";
+            change(v);
+        };
+        System.Windows.Automation.AutomationProperties.SetName(slider, label + " transparency");
+        Motion.SliderFeedback(slider);
+        parent.Children.Add(slider);
+        return slider;
+    }
+    void TransparencySheet() {
+        StackPanel body;
+        var w = Sheet("Transparency", 316, out body);
+        var sample = new StackPanel { Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        body.Children.Add(new Border { Child = sample, Height = 65, CornerRadius = new CornerRadius(16),
+            Background = grad(B("52637D"), B("7ED6AE")) });
+        var sampleText = text("Lost      ▶", 14, Brushes.White);
+        sampleText.HorizontalAlignment = HorizontalAlignment.Center;
+        sampleText.FontWeight = FontWeights.SemiBold;
+        var panel = new Border { Background = PlayerGlass(), Width = 96, Height = 39,
+            CornerRadius = new CornerRadius(12), Child = sampleText,
+            BorderBrush = B("55FFFFFF"), BorderThickness = new Thickness(1) };
+        sample.Children.Add(panel);
+        var preview = new Border { Width = 60, Height = 39, CornerRadius = new CornerRadius(19.5),
+            Background = Cover(60, 39), Opacity = Glass.opacity(miniTransparency),
+            Margin = new Thickness(16, 0, 0, 0) };
+        sample.Children.Add(preview);
+        var main = TransparencySlider(body, "Player background", mainTransparency, v => {
+            mainTransparency = v;
+            UpdateGlass();
+            panel.Background = PlayerGlass();
+        });
+        var floating = TransparencySlider(body, "Mini-player", miniTransparency, v => {
+            miniTransparency = v;
+            preview.Opacity = Glass.opacity(v);
+        });
+        var buttons = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var reset = btn("Reset", () => { main.Value = Glass.MAIN; floating.Value = Glass.MINI; }, 90);
+        reset.Height = 34;
+        reset.FontSize = 13;
+        add(buttons, reset, Dock.Left);
+        var done = btn("Done", w.Close, 94);
+        done.Height = 34;
+        done.FontSize = 13;
+        done.Background = accent;
+        done.Foreground = Brushes.Black;
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Children.Add(done);
+        body.Children.Add(buttons);
+        w.ShowDialog();
+        Preferences(true);
+    }
     void RestoreSongs() {
-        var songs = new List<Song>(q.hidden);
+        var songs = new List<Song>(shown.hidden);
         if (songs.Count == 0) {
             MessageBox.Show(this, "No removed songs.");
             return;
@@ -524,18 +810,19 @@ class Lost : Window {
         Menu("Restore a song", songs.ConvertAll(s => s.name), i => Edit(songs[i], "restore"));
     }
     void Options(Song t) {
-        int j = q.songs.IndexOf(t);
+        int j = shown.songs.IndexOf(t);
         if (j < 0)
             return;
         var opts = new List<string>();
         if (j > 0)
             opts.Add("Move up");
-        if (j + 1 < q.songs.Count)
+        if (j + 1 < shown.songs.Count)
             opts.Add("Move down");
-        opts.AddRange(new[] { "Choose position", "Rename", "Remove from playlist" });
+        opts.AddRange(new[] { "Choose position", "Rename", "Remove from playlist", "Add to playlist" });
         Menu(t.name, opts, i => {
             string action = opts[i];
-            if (action == "Rename") {
+            if (action=="Add to playlist") AddTo(t);
+            else if (action == "Rename") {
                 StackPanel body;
                 var w = Sheet("Rename song", 200, out body);
                 var input = new TextBox { Text = t.name,
@@ -566,7 +853,7 @@ class Lost : Window {
             } else if (action == "Choose position") {
                 var positions = new List<string>();
                 int n = 0;
-                foreach (var song in q.songs) positions.Add((++n) + "    " + song.name);
+                foreach (var song in shown.songs) positions.Add((++n) + "    " + song.name);
                 Menu("Choose position", positions, k => Edit(t, "move", k));
             } else if (action.StartsWith("Remove"))
                 Edit(t, "remove");
@@ -574,12 +861,21 @@ class Lost : Window {
                 Edit(t, "move", j + (action == "Move up" ? -1 : 1));
         });
     }
-    void Edit(Song t, string action, int to = 0, string newName = "", List<Song> additions = null) {
+    void Edit(Song t, string action, int to = 0, string newName = "", List<Song> additions = null, Catalog target = null) {
+        target=target ?? shown;
         Song old = Current;
         try {
-            q.Change(t, action, to, newName, additions);
+            target.Change(t, action, to, newName, additions);
         } catch {
             MessageBox.Show(this, "Could not save the playlist. Check available space.");
+            return;
+        }
+        if (target!=q) {
+            if (old==null && target.songs.Count>0) {
+                q=target;
+                Load(0,false,0);
+            } else Render();
+            if (target!=shown) ShowTabs();
             return;
         }
         int next = old == null ? -1 : q.songs.FindIndex(s => s.key == old.key);
@@ -589,10 +885,11 @@ class Lost : Window {
             index = next;
             Render();
         }
+        WarmNext();
+        if (target!=shown) { ShowTabs(); return; }
         int j = q.songs.IndexOf(t);
-        if (j >= 0) {
-            scroll.Stop();
-            ((FrameworkElement)list.Children[j]).BringIntoView();
+        if (mode!=0 && j >= 0 && j<list.Children.Count) {
+            scroll.Reveal((FrameworkElement)list.Children[j],false);
         }
     }
     string Clock(double seconds) {
@@ -603,68 +900,116 @@ class Lost : Window {
         if (n > 0)
             Load((index + d + n) % n, true, 0);
     }
+    // Only two decoders may exist: the selected track and a silent next track.
+    // Identity checks discard late callbacks after a quick skip or close.
+    sealed class Deck {
+        public readonly Song song;
+        public readonly MediaPlayer media=new MediaPlayer();
+        public bool opened;
+        public Deck(Song t) { song=t; }
+    }
+    Deck selected, standby;
+    int resumeAt;
+    bool warming;
     void Toggle() {
-        if (Current == null) {
-            Import();
+        if (Current==null) {
+            if(shown.songs.Count>0) { q=shown; Load(0,true,0); } else AddSongs();
             return;
         }
-        if (!ready) {
-            Load(index, true, 0);
-            return;
+        if (selected==null) { Load(index,true,resumeAt); return; }
+        on=!on;
+        if (ready) {
+            if(on) { player.Play(); WarmNext(); }
+            else player.Pause();
         }
-        on = !on;
-        if (on)
-            player.Play();
-        else
-            player.Pause();
         Sync();
     }
-    void Load(int n, bool start, int pos) {
-        ready = false;
-        on = start && q.songs.Count > 0;
-        index = q.songs.Count == 0 ? -1 : n;
-        if (player != null)
-            player.Close();
-        seek.Value = 0;
-        time.Text = "0:00";
-        Render();
-        if (Current == null)
-            return;
-        scroll.Stop();
-        ((FrameworkElement)list.Children[index]).BringIntoView();
-        var m = player = new MediaPlayer();
-        try {
-            string path = Path.Combine(dir, Current.key);
-            m.Volume = vol.Value / 100;
-            m.MediaOpened += (s, e) => {
-                if (player != m || closing)
-                    return;
-                seek.Maximum =
-                    m.NaturalDuration.HasTimeSpan ? m.NaturalDuration.TimeSpan.TotalSeconds : 360;
-                if (pos > 0 && pos < seek.Maximum - 1)
-                    m.Position = TimeSpan.FromSeconds(pos);
-                ready = true;
-                if (on)
-                    m.Play();
-            };
-            m.MediaEnded += (s, e) => {
-                if (m == player && !closing && Current != null)
-                    Load((index + 1) % q.songs.Count, Catalog.ContinueAfter(index, q.songs.Count, loop),
-                         0);
-            };
-            m.MediaFailed += (s, e) => {
-                if (m == player) {
-                    ready = on = false;
-                    Sync();
-                    status.Text = "PLAYBACK FAILED";
-                }
-            };
-            m.Open(new Uri(path));
-        } catch {
-            on = false;
-            Sync();
-            status.Text = "CANNOT OPEN TRACK";
+    void WarmNext() {
+        if (warming || !ready || !on || closing) return;
+        warming=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
+            warming=false;
+            if (closing || !ready || !on || Current==null) return;
+            Song next=q.songs.Count>1 ? q.songs[(index+1)%q.songs.Count] : null;
+            if (standby!=null) {
+                if (next!=null && standby.song.key==next.key) return;
+                var old=standby; standby=null; old.media.Close();
+            }
+            if (next!=null) {
+                standby=new Deck(next);
+                OpenTrack(standby);
+            }
+        }));
+    }
+    void Load(int n,bool start,int pos) {
+        ready=false;
+        on=start && q.songs.Count>0;
+        index=q.songs.Count==0 ? -1 : n;
+        resumeAt=pos;
+        var old=selected;
+        selected=null;
+        player=null;
+        if(old!=null) old.media.Close();
+        if(standby!=null && (Current==null || Current.key!=standby.song.key)) {
+            var stale=standby; standby=null; stale.media.Close();
         }
+        seek.Value=0;
+        time.Text="0:00";
+        if(Current!=null) {
+            bool cached=standby!=null;
+            selected=standby ?? new Deck(Current);
+            standby=null;
+            player=selected.media;
+            player.Volume=vol.Value/100;
+            if(selected.opened) StartSelected();
+            else if (!cached) OpenTrack(selected);
+        }
+        Render();
+        if (Current!=null && shown==q && mode!=0 && index<list.Children.Count)
+            scroll.Reveal((FrameworkElement)list.Children[index],false);
+    }
+    void StartSelected() {
+        if (closing || selected==null || !selected.opened) return;
+        seek.Maximum=player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : 360;
+        if (resumeAt>0 && resumeAt<seek.Maximum-1) {
+            player.Position=TimeSpan.FromSeconds(resumeAt);
+            seek.Value=resumeAt;
+            time.Text=Clock(resumeAt);
+        }
+        resumeAt=0;
+        ready=true;
+        if(on) { player.Play(); WarmNext(); }
+        Sync();
+    }
+    void Failed(Deck deck) {
+        if (closing) return;
+        if (deck==standby) { standby=null; deck.media.Close(); return; }
+        if (deck!=selected) return;
+        selected=null;
+        player=null;
+        ready=on=false;
+        deck.media.Close();
+        Sync();
+        status.Text="PLAYBACK FAILED";
+    }
+    void OpenTrack(Deck deck) {
+        try {
+            // The import is already local. MediaOpened signals completion asynchronously.
+            string path=Path.Combine(dir,deck.song.key);
+            if(closing || (deck!=selected && deck!=standby)) return;
+            MediaPlayer m=deck.media;
+            m.MediaOpened+=(s,e)=>{
+                if (closing || (deck!=selected && deck!=standby)) return;
+                deck.opened=true;
+                if (deck==selected) StartSelected();
+            };
+            m.MediaEnded+=(s,e)=>{
+                if(deck==selected && !closing && Current!=null)
+                    Load((index+1)%q.songs.Count,Catalog.ContinueAfter(index,q.songs.Count,loop),0);
+            };
+            m.MediaFailed+=(s,e)=>Failed(deck);
+            m.Open(new Uri(path));
+        } catch { Failed(deck); }
     }
     async Task<string> Duration(string path) {
         var promise =
@@ -686,8 +1031,9 @@ class Lost : Window {
     async void Import() {
         if (busy)
             return;
+        Catalog target=shown;
         var picker =
-            new Microsoft.Win32.OpenFileDialog { Title = "Add songs to Lost", Multiselect = true,
+            new Microsoft.Win32.OpenFileDialog { Title = "Add songs to "+target.title, Multiselect = true,
                                                  Filter = "Music|*.mp3;*.m4a;*.wav;*.wma;*.aac;*.flac" };
         if (picker.ShowDialog(this) != true)
             return;
@@ -714,9 +1060,9 @@ class Lost : Window {
             }
         }
         busy = false;
-        import.Content = "+  Add songs";
+        import.Content = "Add songs";
         if (additions.Count > 0)
-            Edit(additions[0], "add", 0, "", additions);
+            Edit(additions[0], "add", 0, "", additions,target);
         if (additions.Count < picker.FileNames.Length)
             MessageBox.Show(this, "Some files could not be added. Check audio support and free space.");
     }
@@ -731,12 +1077,17 @@ class Lost : Window {
         string path = Path.Combine(dir, "player-settings.txt");
         try {
             if (save)
-                File.WriteAllLines(path, new[] { loop.ToString(), miniW.ToString(), miniH.ToString() });
+                File.WriteAllLines(path, new[] { loop.ToString(), miniW.ToString(), miniH.ToString(),
+                    mainTransparency.ToString(), miniTransparency.ToString(), Motion.manual.ToString() });
             else if (File.Exists(path)) {
                 var lines = File.ReadAllLines(path);
                 loop = bool.Parse(lines[0]);
                 miniW = Math.Max(30, Math.Min(176, int.Parse(lines[1])));
                 miniH = Math.Max(30, Math.Min(140, int.Parse(lines[2])));
+                int v;
+                if (lines.Length > 3 && int.TryParse(lines[3], out v)) mainTransparency = Glass.clamp(v);
+                if (lines.Length > 4 && int.TryParse(lines[4], out v)) miniTransparency = Glass.clamp(v);
+                if (lines.Length > 5) bool.TryParse(lines[5],out Motion.manual);
             }
         } catch (IOException) {
         } catch (UnauthorizedAccessException) {
@@ -756,46 +1107,97 @@ class Lost : Window {
     }
     sealed class Wave : FrameworkElement {
         readonly Slider slider;
-        public Wave(Slider source) {
-            slider = source;
-            IsHitTestVisible = false;
-            slider.ValueChanged += (s, e) => InvalidateVisual();
+        readonly Motion.Frames frames;
+        readonly Func<bool> audible;
+        double pressure, phase;
+        bool pressed;
+        public Wave(Slider source,Func<bool> playing) {
+            slider=source;
+            audible=playing;
+            IsHitTestVisible=false;
+            frames=new Motion.Frames(this,dt=>{
+                if(!CanMove()) return false;
+                phase=(phase+Math.Min(.05,dt))%1;
+                InvalidateVisual();
+                return true;
+            });
+            slider.ValueChanged += (s,e)=>InvalidateVisual();
+            IsVisibleChanged += (s,e)=>Refresh();
+            Motion.Press(source,0,0,(level,down)=>{
+                pressure=level; pressed=down;
+                Refresh();
+                InvalidateVisual();
+            });
+        }
+        bool CanMove() { return IsVisible && !pressed && audible() && !Motion.Reduced; }
+        public void Refresh() { if(CanMove()) frames.Start(); else frames.Stop(); }
+        Pen Stroke(double width) {
+            return new Pen(slider.Foreground,width) { StartLineCap=PenLineCap.Round,
+                EndLineCap=PenLineCap.Round, LineJoin=PenLineJoin.Round };
         }
         protected override void OnRender(DrawingContext dc) {
-            double length = ActualWidth - 10, cy = ActualHeight / 2;
-            if (length < 1)
-                return;
-            double fraction = slider.Maximum > 0 ? slider.Value / slider.Maximum : 0;
-            double end = 5 + length * fraction;
-            var curve = new StreamGeometry();
-            using (var g = curve.Open()) {
-                g.BeginFigure(new Point(5, cy), false, false);
-                for (int j = 1; j <= Math.Ceiling(length); j++) {
-                    double x = Math.Min(j, length);
-                    double gain = Math.Min(1, Math.Min(x, length - x) / 9);
-                    double y = cy + gain * 3.0 * Math.Sin(x * Math.PI / 10);
-                    g.LineTo(new Point(5 + x, y), true, true);
-                }
+            double length=ActualWidth-10, cy=ActualHeight/2;
+            if(length<1) return;
+            double fraction=slider.Maximum>0 ? slider.Value/slider.Maximum : 0;
+            double end=5+length*fraction;
+            double radius=2+1.1*pressure, gap=radius+4.6;
+            double span=end-gap-5;
+            if(end+gap<5+length) {
+                dc.PushOpacity(.28);
+                dc.DrawLine(Stroke(3),new Point(end+gap,cy),new Point(5+length,cy));
+                dc.Pop();
+                dc.DrawEllipse(slider.Foreground,null,new Point(5+length,cy),1.9,1.9);
             }
-            curve.Freeze();
-            dc.PushOpacity(.29);
-            dc.DrawGeometry(null, new Pen(slider.Foreground, 1.7), curve);
-            dc.Pop();
-            dc.PushClip(new RectangleGeometry(new Rect(0, 0, end, ActualHeight)));
-            dc.DrawGeometry(null, new Pen(slider.Foreground, 2.3), curve);
-            dc.Pop();
-            dc.DrawRoundedRectangle(slider.Foreground, new Pen(Brushes.Black, 1),
-                                    new Rect(end - 3, cy - 8, 6, 16), 3, 3);
+            if(span>0) {
+                var curve=new StreamGeometry();
+                using(var g=curve.Open()) {
+                    g.BeginFigure(new Point(5,cy),false,false);
+                    for(double x=.8;x<span;x+=.8) {
+                        double gain=Math.Min(1,Math.Min(x,span-x)/8);
+                        double y=cy+gain*3.15*Math.Sin(2*Math.PI*(x/20-phase));
+                        g.LineTo(new Point(5+x,y),true,true);
+                    }
+                    g.LineTo(new Point(5+span,cy),true,true);
+                }
+                curve.Freeze();
+                dc.DrawGeometry(null,Stroke(3.2),curve);
+            }
+            if(pressed || pressure>0) {
+                dc.PushOpacity(pressed ? .25 : .15*pressure);
+                dc.DrawEllipse(slider.Foreground,null,new Point(end,cy),8+3*pressure,8+2*pressure);
+                dc.Pop();
+            }
+            dc.DrawRoundedRectangle(slider.Foreground,null,new Rect(end-radius,cy-8,2*radius,16),3,3);
         }
+    }
+    int[] coverSource, coverPixels;
+    int coverSide;
+    ImageBrush Cover(double width, double height) {
+        if (coverSource == null) {
+            var source = new FormatConvertedBitmap((BitmapSource)Icon, PixelFormats.Bgra32, null, 0);
+            coverSide = source.PixelWidth;
+            coverSource = new int[coverSide * coverSide];
+            source.CopyPixels(coverSource, coverSide * 4, 0);
+        }
+        int w = (int)Math.Ceiling(2 * width), h = (int)Math.Ceiling(2 * height);
+        if (coverPixels == null || coverPixels.Length < w*h)
+            coverPixels = new int[w*h + w*h/3];
+        Glass.render(coverSource, coverSide, coverPixels, w, h);
+        var image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, coverPixels, w*4);
+        image.Freeze();
+        var brush = new ImageBrush(image) { Stretch = Stretch.Fill };
+        brush.Freeze();
+        return brush;
     }
     void Mini() {
         if (closing || bubble != null)
             return;
         var area = SystemParameters.WorkArea;
         var face = new Border {
-            Background = grad(B("282D34"), B("050608")), BorderThickness = new Thickness(1),
-            BorderBrush = accent, CornerRadius = new CornerRadius(Math.Min(miniW, miniH) / 2.0),
-            Child = new Image { Source = Icon, Stretch = Stretch.Uniform, Margin = new Thickness(2) }
+            Background = Cover(miniW, miniH),
+            BorderThickness = new Thickness(.65), BorderBrush = B("8891FFE1"),
+            CornerRadius = new CornerRadius(Math.Min(miniW, miniH) / 2.0),
+            Opacity = Glass.opacity(miniTransparency)
         };
         var w = bubble =
             new Window { Width = miniW,
@@ -810,6 +1212,43 @@ class Lost : Window {
                          Top = double.IsNaN(miniY) ? area.Bottom - miniH - 70 : miniY,
                          Content = face,
                          ToolTip = "Click to open · Drag the rim to resize · Right-click to reset" };
+        w.SizeChanged += (s, e) => {
+            if (e.NewSize.Width < 1 || e.NewSize.Height < 1) return;
+            face.CornerRadius = new CornerRadius(Math.Min(e.NewSize.Width, e.NewSize.Height) / 2);
+            face.Background = Cover(e.NewSize.Width, e.NewSize.Height);
+        };
+        var normalRim = face.BorderBrush;
+        Motion.Press(face,.079,.079,(level,down) => face.BorderBrush = down ? Brushes.White : normalRim,w);
+        Stylus.SetIsFlicksEnabled(w,false);
+        Stylus.SetIsPressAndHoldEnabled(w,false);
+        var xAxis = new Kinetics.Spring();
+        var yAxis = new Kinetics.Spring();
+        var speedX = new Motion.Speed();
+        var speedY = new Motion.Speed();
+        bool moving = false, caught = false, resetting = false;
+        double left = SystemParameters.VirtualScreenLeft, top = SystemParameters.VirtualScreenTop;
+        double right = left + SystemParameters.VirtualScreenWidth, bottom = top + SystemParameters.VirtualScreenHeight;
+        Action clamp = () => {
+            w.Left = Math.Max(left,Math.Min(right-w.Width,w.Left));
+            w.Top = Math.Max(top,Math.Min(bottom-w.Height,w.Top));
+        };
+        clamp();
+        var frames = new Motion.Frames(w,dt => {
+            bool more = false;
+            if (resetting) {
+                if (!Motion.Reduced)
+                    more = xAxis.glide(dt,30,176) | yAxis.glide(dt,30,140);
+                w.Width = more ? Math.Round(xAxis.x) : 38;
+                w.Height = more ? Math.Round(yAxis.x) : 38;
+                clamp();
+            } else if (!Motion.Reduced) {
+                more = xAxis.glide(dt,left,right-w.Width) | yAxis.glide(dt,top,bottom-w.Height);
+                w.Left = xAxis.x; w.Top = yAxis.x;
+            }
+            miniX = w.Left; miniY = w.Top;
+            if (!more) moving = resetting = false;
+            return more;
+        });
         int dx = 0, dy = 0;
         bool held = false, moved = false;
         double origX = 0, origY = 0, width = 0, height = 0;
@@ -819,8 +1258,13 @@ class Lost : Window {
             return PresentationSource.FromVisual(w).CompositionTarget.TransformFromDevice.Transform(pt);
         };
         Action<Point> hit = p => {
-            dx = p.X < 6 ? -1 : p.X > w.Width - 6 ? 1 : 0;
-            dy = p.Y < 6 ? -1 : p.Y > w.Height - 6 ? 1 : 0;
+            double r = Math.Min(w.Width, w.Height) / 2;
+            double x = p.X - w.Width / 2, y = p.Y - w.Height / 2;
+            double ex = Math.Max(0, Math.Abs(x) - (w.Width / 2 - r));
+            double ey = Math.Max(0, Math.Abs(y) - (w.Height / 2 - r));
+            bool rim = ex * ex + ey * ey >= (r - 5) * (r - 5);
+            dx = rim && ex > ey * .45 ? Math.Sign(x) : 0;
+            dy = rim && ey > ex * .45 ? Math.Sign(y) : 0;
             w.Cursor = dx == 0    ? (dy == 0 ? Cursors.Hand : Cursors.SizeNS)
                        : dy == 0  ? Cursors.SizeWE
                        : dx == dy ? Cursors.SizeNWSE
@@ -829,6 +1273,10 @@ class Lost : Window {
         w.MouseLeftButtonDown += (s, e) => {
             hit(e.GetPosition(w));
             press = absolute(e);
+            speedX.Begin(press.X); speedY.Begin(press.Y);
+            caught = moving;
+            frames.Stop();
+            moving = false;
             origX = w.Left;
             origY = w.Top;
             width = w.Width;
@@ -841,7 +1289,9 @@ class Lost : Window {
                 hit(e.GetPosition(w));
                 return;
             }
-            Vector delta = absolute(e) - press;
+            Point point = absolute(e);
+            Vector delta = point - press;
+            speedX.Add(point.X); speedY.Add(point.Y);
             if (!moved && delta.Length < 3)
                 return;
             moved = true;
@@ -861,7 +1311,7 @@ class Lost : Window {
                     w.Left = origX + width - w.Width;
                 if (dy < 0)
                     w.Top = origY + height - w.Height;
-                face.CornerRadius = new CornerRadius(Math.Min(w.Width, w.Height) / 2);
+                clamp();
             }
         };
         w.LostMouseCapture += (s, e) => held = false;
@@ -871,8 +1321,18 @@ class Lost : Window {
             held = false;
             w.ReleaseMouseCapture();
             if (!moved) {
-                w.Close();
+                if (caught && !Motion.Reduced) {
+                    moving = true;
+                    frames.Start();
+                } else w.Close();
                 return;
+            }
+            resetting = false;
+            if (dx == 0 && dy == 0 && !Motion.Reduced) {
+                xAxis.toss(w.Left,speedX.Release(),left,right-w.Width,1);
+                yAxis.toss(w.Top,speedY.Release(),top,bottom-w.Height,1);
+                moving = xAxis.v!=0 || yAxis.v!=0;
+                if (moving) frames.Start();
             }
             miniW = (int)w.Width;
             miniH = (int)w.Height;
@@ -881,11 +1341,23 @@ class Lost : Window {
             Preferences(true);
         };
         w.MouseRightButtonUp += (s, e) => {
-            w.Width = w.Height = miniW = miniH = 38;
-            face.CornerRadius = new CornerRadius(19);
+            frames.Stop();
+            miniW = miniH = 38;
+            moving = resetting = !Motion.Reduced && (w.Width!=38 || w.Height!=38);
+            if (resetting) {
+                xAxis.reset(w.Width); yAxis.reset(w.Height);
+                xAxis.target = yAxis.target = 38;
+                frames.Start();
+            } else {
+                w.Width = w.Height = 38;
+                clamp();
+            }
+            miniX = w.Left;
+            miniY = w.Top;
             Preferences(true);
         };
         w.Closed += (s, e) => {
+            frames.Stop();
             bubble = null;
             if (!closing) {
                 Show();
@@ -900,7 +1372,8 @@ class Lost : Window {
     public Lost() {
         Directory.CreateDirectory(dir);
         Preferences(false);
-        q = new Catalog(dir);
+        tabs = new Playlists(dir);
+        shown=q=tabs.original;
         FontFamily = new FontFamily("Segoe UI Variable Text, Calibri, Segoe UI");
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
         Title = "Lost";
@@ -912,6 +1385,7 @@ class Lost : Window {
         MaxHeight = SystemParameters.WorkArea.Height;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
         ResizeMode = ResizeMode.CanResize;
         UseLayoutRounding = true;
         WindowChrome.SetWindowChrome(
@@ -931,6 +1405,8 @@ class Lost : Window {
         string file = Path.Combine(dir, "resume.txt");
         try {
             var data = File.ReadAllLines(file);
+            if(data.Length>5) q=tabs.Get(data[5]);
+            shown=data.Length>6 ? tabs.Get(data[6]) : q;
             index = q.songs.FindIndex(s => s.key == data[0]);
             if (index >= 0)
                 pos = int.Parse(data[1]);
@@ -946,13 +1422,18 @@ class Lost : Window {
         SizeChanged += (s, e) => FitWindow();
         Loaded += (s, e) => {
             FitWindow();
-            Load(index, false, pos);
-        };
-        StateChanged += (s, e) => {
-            if (WindowState == WindowState.Minimized)
-                Mini();
+            resumeAt=pos;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
+                if(!closing && selected==null && Current!=null) Load(index,false,resumeAt);
+            }));
         };
         PreviewKeyDown += (s, e) => {
+            if (e.Key==Key.Tab && (Keyboard.Modifiers & ModifierKeys.Control)!=0) {
+                var options=tabs.all.FindAll(item=>!item.archived);
+                int delta=(Keyboard.Modifiers & ModifierKeys.Shift)!=0 ? -1 : 1;
+                if (options.Count>1) SwitchTab(options[(options.IndexOf(shown)+delta+options.Count)%options.Count]);
+                e.Handled=true; return;
+            }
             if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.Control) {
                 if (!e.IsRepeat)
                     SwitchSize();
@@ -966,8 +1447,10 @@ class Lost : Window {
                 Mini();
         };
         timer.Interval = TimeSpan.FromMilliseconds(250);
+        StateChanged += (s,e) => wave.Refresh();
         timer.Tick += (s, e) => {
-            if (ready && !seek.IsMouseCaptureWithin) {
+            wave.Refresh();
+            if (ready && IsVisible && WindowState!=WindowState.Minimized && !seek.IsMouseCaptureWithin) {
                 updating = true;
                 seek.Value = player.Position.TotalSeconds;
                 time.Text = Clock(seek.Value);
@@ -985,13 +1468,13 @@ class Lost : Window {
             timer.Stop();
             try {
                 File.WriteAllLines(
-                    file, new[] { Current == null ? "" : Current.key, ((int)seek.Value).ToString(),
+                    file, new[] { Current == null ? "" : Current.key, (ready ? (int)player.Position.TotalSeconds : resumeAt).ToString(),
                                   ((int)vol.Value).ToString(), ((int)RestoreBounds.Width).ToString(),
-                                  ((int)RestoreBounds.Height).ToString() });
+                                  ((int)RestoreBounds.Height).ToString(),q.id,shown.id });
             } catch {
             }
-            if (player != null)
-                player.Close();
+            if (player != null) player.Close();
+            if (standby != null) standby.media.Close();
             if (bubble != null)
                 bubble.Close();
         };
@@ -1001,7 +1484,7 @@ class Lost : Window {
         bool single;
         using (var instance = new System.Threading.Mutex(true, "LostPublicInstance", out single)) {
             if (!single) {
-                MessageBox.Show("Lost is already open. Check the floating icon.");
+                MessageBox.Show("Lost is already open. Check the taskbar or floating icon.");
                 return;
             }
             var app = new Application();

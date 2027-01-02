@@ -15,8 +15,14 @@ class Catalog {
         return current >= 0 && current < count && (current + 1 < count || loop);
     }
     string path;
-    public Catalog(string dir) {
-        path = Path.Combine(dir, "glass.bin");
+    public readonly string id;
+    public string title;
+    public bool archived;
+    public Catalog(string dir) : this(dir, "", "Lost") {}
+    public Catalog(string dir, string id, string title) {
+        this.id = id;
+        this.title = title;
+        path = Path.Combine(dir, id == "" ? "glass.bin" : "list-" + id + ".bin");
         if (!File.Exists(path))
             return;
         using (var r = new BinaryReader(File.OpenRead(path))) {
@@ -39,9 +45,12 @@ class Catalog {
         var a = new List<Song>(songs);
         var b = new List<Song>(hidden);
         int i = a.IndexOf(s);
-        if (action == "add")
-            a.AddRange(added);
-        else if (action == "restore") {
+        if (action == "add") {
+            var keys = new HashSet<string>();
+            foreach (var item in a) keys.Add(item.key);
+            foreach (var item in added) if (keys.Add(item.key)) a.Add(item);
+            b.RemoveAll(item => keys.Contains(item.key));
+        } else if (action == "restore") {
             if (b.Remove(s))
                 a.Add(s);
         } else if (i >= 0) {
